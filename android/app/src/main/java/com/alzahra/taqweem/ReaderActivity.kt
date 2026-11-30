@@ -207,6 +207,9 @@ class ReaderActivity : Activity() {
 
     private fun fmt(ms: Int): String { val s = ms / 1000; return "%d:%02d".format(java.util.Locale.US, s / 60, s % 60) }
 
+    private data class SwitchPosition(val line: Int?, val withinLine: Double, val fraction: Double, val playing: Boolean)
+    private var pendingSwitch: SwitchPosition? = null
+
     private fun chooseReciter() {
         Dialogs.sheet(this, "🎙", "اختر القارئ", item.title) { col, dialog ->
             recs.forEach { r ->
@@ -216,8 +219,25 @@ class ReaderActivity : Activity() {
                     background = ui.rounded(if (sel) Colors.SELECTED else Colors.CARD, 14, if (sel) ui.fill else Colors.STROKE, if (sel) 2 else 1)
                     setOnClickListener {
                         dialog.dismiss()
-                        if (r.reciter != rec?.reciter) { rec = r; reciterBtn?.text = r.name; releasePlayer() }
-                        startPlayback()
+                        if (r.reciter == rec?.reciter) {
+                            if (player == null) startPlayback()
+                        } else {
+                            val previous = rec
+                            val active = player
+                            if (previous != null && active != null && prepared) {
+                                val ms = active.currentPosition
+                                val sec = ms / 1000.0
+                                val segment = previous.sync.getOrNull(Recitations.current(previous, sec))
+                                val within = segment?.let {
+                                    ((sec - it.start) / (it.end - it.start).coerceAtLeast(0.001)).coerceIn(0.0, 1.0)
+                                } ?: 0.0
+                                pendingSwitch = SwitchPosition(segment?.line, within, ms.toDouble() / active.duration.coerceAtLeast(1), active.isPlaying)
+                            }
+                            rec = r
+                            reciterBtn?.text = r.name
+                            releasePlayer()
+                            startPlayback()
+                        }
                     }
                 }, ui.match(0, 4, 0, 4))
             }
@@ -242,15 +262,29 @@ class ReaderActivity : Activity() {
         DuaAudio.newPlayer(this, item.id, item.title, r.reciter, r.name).apply {
             setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
             setOnPreparedListener {
+                if (it !== player) return@setOnPreparedListener
                 prepared = true
                 seekBar?.max = it.duration
                 // Skip any introduction: start where the dua itself begins (unless a phrase was tapped).
                 val introSkip = ((r.sync.firstOrNull()?.start ?: 0.0) - 0.4).coerceAtLeast(0.0)
-                it.seekTo(if (seekMs >= 0) seekMs else (introSkip * 1000).toInt())
-                it.start(); playBtn?.text = "⏸"; loop(); DuaAudio.update(this@ReaderActivity)
+                val resume = pendingSwitch
+                pendingSwitch = null
+                val matching = resume?.line?.let { line -> r.sync.firstOrNull { it.line == line } }
+                val target = when {
+                    seekMs >= 0 -> seekMs
+                    resume == null -> (introSkip * 1000).toInt()
+                    matching != null -> ((matching.start + resume.withinLine * (matching.end - matching.start)) * 1000).toInt()
+                    else -> (resume.fraction * it.duration).toInt()
+                }
+                it.seekTo(target.coerceIn(0, it.duration.coerceAtLeast(0)))
+                if (resume?.playing != false) it.start()
+                playBtn?.text = if (it.isPlaying) "⏸" else "▶"
+                loop()
+                DuaAudio.update(this@ReaderActivity)
             }
             setOnCompletionListener { playBtn?.text = "▶"; tick.removeCallbacksAndMessages(null); DuaAudio.update(this@ReaderActivity) }
-            setOnErrorListener { _, _, _ ->
+            setOnErrorListener { failed, _, _ ->
+                if (failed !== player) return@setOnErrorListener true
                 tryNextSource(r, seekMs, source); true
             }
             runCatching { setDataSource(r.urls[source]); prepareAsync() }.onFailure { tryNextSource(r, seekMs, source) }

@@ -176,7 +176,21 @@ class ReaderActivity : Activity() {
             background = ui.rounded(ui.theme.accent, 26)
             setOnClickListener { togglePlay() }
         }
+        fun skipBtn(label: String, dir: Int) = ui.text(label, 12.5f, Color.WHITE, bold = true).apply {
+            gravity = Gravity.CENTER
+            setPadding(ui.dp(10), ui.dp(6), ui.dp(10), ui.dp(6))
+            background = ui.rounded(Color.parseColor("#26FFFFFF"), 14, Color.parseColor("#80FFFFFF"), 1)
+            val has = DuaAudio.neighbour(this@ReaderActivity, item.id, rec?.reciter, dir) != null
+            alpha = if (has) 1f else 0.35f
+            setOnClickListener {
+                // Keeps the same reciter; the new page opens by itself once its recitation starts.
+                if (!DuaAudio.skipFrom(this@ReaderActivity, item.id, rec?.reciter, dir))
+                    Toast.makeText(this@ReaderActivity, "لا يوجد دعاء ${if (dir > 0) "بعد" else "قبل"} هذا بصوت ${rec?.name ?: "هذا القارئ"}", Toast.LENGTH_SHORT).show()
+            }
+        }
+        row.addView(skipBtn("السابق", -1), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ui.dp(40)).apply { setMargins(0, 0, ui.dp(6), 0) })
         row.addView(playBtn, LinearLayout.LayoutParams(ui.dp(52), ui.dp(52)))
+        row.addView(skipBtn("التالي", 1), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ui.dp(40)).apply { setMargins(ui.dp(6), 0, 0, 0) })
         val info = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(ui.dp(10), 0, ui.dp(8), 0) }
         info.addView(ui.text("القارئ", 11.5f, Color.parseColor("#B3FFFFFF")))
         reciterBtn = ui.text(rec?.name ?: "", 16f, Color.WHITE, bold = true).apply { maxLines = 1 }
@@ -616,6 +630,11 @@ object Prayers {
     }
 
     fun find(ctx: Context, id: String) = all(ctx).firstOrNull { it.id == id }
+    /** The duas the user wants first, in this order; the others follow in their usual order. */
+    private val DUA_FIRST = listOf("sabah", "ahd", "tawassul", "kumayl")
     fun duas(ctx: Context) = all(ctx).filter { it.kind == "dua" }
+        .sortedBy { d -> DUA_FIRST.indexOf(d.id).let { if (it >= 0) it else DUA_FIRST.size } }
+    /** The list a dua belongs to, in the order shown to the user. */
+    fun forKind(ctx: Context, kind: String) = if (kind == "dua") duas(ctx) else ziyarat(ctx)
     fun ziyarat(ctx: Context) = all(ctx).filter { it.kind == "ziyarat" }
 }

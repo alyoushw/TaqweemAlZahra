@@ -39,13 +39,37 @@ object DuaAudio {
     fun autoplay(ctx: Context) = sp(ctx).getBoolean("dua_autoplay", false)
     fun setAutoplay(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean("dua_autoplay", on).apply()
 
-    /** The next dua (or ziyarah) of the same list that has a recitation, or null at the end of the list. */
-    fun nextAfter(ctx: Context, id: String): Prayers.Item? {
+    /**
+     * The nearest dua (or ziyarah) of the same list, in the direction [dir] (+1 next, -1 previous), that has a
+     * recitation by [reciter]; with [any] true, falls back to the nearest one with any recitation.
+     */
+    fun neighbour(ctx: Context, id: String, reciter: String?, dir: Int, any: Boolean = false): Pair<Prayers.Item, Recitations.Rec>? {
         val cur = Prayers.find(ctx, id) ?: return null
-        val list = Prayers.all(ctx).filter { it.kind == cur.kind }
+        val list = Prayers.forKind(ctx, cur.kind)
         val i = list.indexOfFirst { it.id == id }
-        return list.drop(i + 1).firstOrNull { Recitations.forPrayer(ctx, it.id).isNotEmpty() }
+        if (i < 0) return null
+        val rest = if (dir > 0) list.drop(i + 1) else list.take(i).reversed()
+        rest.forEach { d -> Recitations.forPrayer(ctx, d.id).firstOrNull { it.reciter == reciter }?.let { return d to it } }
+        if (any) rest.forEach { d -> Recitations.preferred(ctx, d.id)?.let { return d to it } }
+        return null
     }
+
+    /** Jump to the next/previous dua, with the same reciter. Returns false when there is none. */
+    fun skip(ctx: Context, dir: Int): Boolean {
+        val id = prayerId ?: return false
+        val (d, r) = neighbour(ctx, id, reciter, dir) ?: return false
+        play(ctx, d, r, 0)
+        return true
+    }
+
+    /** Skip from the dua [id] shown on screen (its recitation may not be playing yet). */
+    fun skipFrom(ctx: Context, id: String, reciter: String?, dir: Int): Boolean {
+        val (d, r) = neighbour(ctx, id, reciter, dir) ?: return false
+        play(ctx, d, r, 0)
+        return true
+    }
+
+    fun nextAfter(ctx: Context, id: String): Prayers.Item? = neighbour(ctx, id, reciter, 1, any = true)?.first
 
     /** The recitation finished: with autoplay on, start the next dua; otherwise just refresh. */
     fun completed(ctx: Context) {
@@ -53,9 +77,8 @@ object DuaAudio {
         val id = prayerId
         val next = if (id != null && autoplay(app)) nextAfter(app, id) else null
         if (next == null) { update(app); changed(); return }
-        val recs = Recitations.forPrayer(app, next.id)
-        val r = recs.firstOrNull { it.reciter == reciter } ?: Recitations.preferred(app, next.id) ?: return
-        play(app, next, r, 0)
+        val (d, r) = neighbour(app, id!!, reciter, 1, any = true) ?: return
+        play(app, d, r, 0)
     }
 
     /** Plays [r] for [item] without a dua page (used by autoplay; the page attaches to it when shown). */

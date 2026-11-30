@@ -201,8 +201,31 @@ class ReaderActivity : Activity() {
         }
         prog.addView(timeView, ui.wrap())
         prog.addView(seekBar, ui.weight())
+        autoBtn = ui.text("", 12.5f, Color.WHITE, bold = true).apply {
+            gravity = Gravity.CENTER
+            setPadding(ui.dp(10), ui.dp(6), ui.dp(10), ui.dp(6))
+            setOnClickListener {
+                val on = !DuaAudio.autoplay(this@ReaderActivity)
+                DuaAudio.setAutoplay(this@ReaderActivity, on)
+                paintAuto()
+                val next = DuaAudio.nextAfter(this@ReaderActivity, item.id)
+                Toast.makeText(this@ReaderActivity,
+                    if (!on) "التشغيل التلقائي متوقف" else if (next != null) "بعد هذا الدعاء يبدأ تلقائياً: ${next.title}" else "هذا آخر دعاء في القائمة",
+                    Toast.LENGTH_SHORT).show()
+            }
+        }
+        paintAuto()
+        prog.addView(autoBtn, ui.wrap())
         bar.addView(prog)
         return bar
+    }
+
+    private var autoBtn: TextView? = null
+    private fun paintAuto() {
+        val on = DuaAudio.autoplay(this)
+        autoBtn?.text = if (on) "⏭ تلقائي ✓" else "⏭ تلقائي"
+        autoBtn?.setTextColor(if (on) Color.parseColor("#2A1A00") else Color.WHITE)
+        autoBtn?.background = if (on) ui.rounded(ui.theme.accent, 14) else ui.rounded(Color.parseColor("#26FFFFFF"), 14, Color.parseColor("#80FFFFFF"), 1)
     }
 
     private fun fmt(ms: Int): String { val s = ms / 1000; return "%d:%02d".format(java.util.Locale.US, s / 60, s % 60) }
@@ -282,7 +305,11 @@ class ReaderActivity : Activity() {
                 loop()
                 DuaAudio.update(this@ReaderActivity)
             }
-            setOnCompletionListener { playBtn?.text = "▶"; tick.removeCallbacksAndMessages(null); DuaAudio.update(this@ReaderActivity) }
+            setOnCompletionListener {
+                if (it !== player) return@setOnCompletionListener
+                playBtn?.text = "▶"; tick.removeCallbacksAndMessages(null)
+                DuaAudio.completed(this@ReaderActivity)
+            }
             setOnErrorListener { failed, _, _ ->
                 if (failed !== player) return@setOnErrorListener true
                 tryNextSource(r, seekMs, source); true
@@ -341,10 +368,26 @@ class ReaderActivity : Activity() {
         super.onPause()
         // The recitation keeps playing in the background; only the on-screen updates stop.
         tick.removeCallbacksAndMessages(null)
+        if (DuaAudio.onChange != null) DuaAudio.onChange = null
     }
 
     override fun onResume() {
         super.onResume()
+        DuaAudio.onChange = { onAudioChanged() }
+        paintAuto()
+        onAudioChanged()
+    }
+
+    /** Autoplay moved on to another dua: show its page (which attaches to the playing recitation). */
+    private fun onAudioChanged() {
+        val other = DuaAudio.prayerId
+        if (other != null && other != item.id && DuaAudio.reciter != null && Prayers.find(this, other) != null) {
+            DuaAudio.onChange = null
+            ReaderActivity.open(this, other)
+            overridePendingTransition(0, 0)
+            finish()
+            return
+        }
         syncPlayerUi()
     }
 

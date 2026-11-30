@@ -29,6 +29,62 @@ object DuaAudio {
 
     fun isPlaying() = prepared && player?.isPlaying == true
 
+    /** Called on the main thread when the player changes (prepared, finished, moved on to the next dua). */
+    var onChange: (() -> Unit)? = null
+    private fun changed() = runCatching { onChange?.invoke() }
+
+    // ---------- autoplay: at the end of a dua, go on to the next one in the same list ----------
+
+    private fun sp(ctx: Context) = ctx.getSharedPreferences("zahra_prefs", Context.MODE_PRIVATE)
+    fun autoplay(ctx: Context) = sp(ctx).getBoolean("dua_autoplay", false)
+    fun setAutoplay(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean("dua_autoplay", on).apply()
+
+    /** The next dua (or ziyarah) of the same list that has a recitation, or null at the end of the list. */
+    fun nextAfter(ctx: Context, id: String): Prayers.Item? {
+        val cur = Prayers.find(ctx, id) ?: return null
+        val list = Prayers.all(ctx).filter { it.kind == cur.kind }
+        val i = list.indexOfFirst { it.id == id }
+        return list.drop(i + 1).firstOrNull { Recitations.forPrayer(ctx, it.id).isNotEmpty() }
+    }
+
+    /** The recitation finished: with autoplay on, start the next dua; otherwise just refresh. */
+    fun completed(ctx: Context) {
+        val app = ctx.applicationContext
+        val id = prayerId
+        val next = if (id != null && autoplay(app)) nextAfter(app, id) else null
+        if (next == null) { update(app); changed(); return }
+        val recs = Recitations.forPrayer(app, next.id)
+        val r = recs.firstOrNull { it.reciter == reciter } ?: Recitations.preferred(app, next.id) ?: return
+        play(app, next, r, 0)
+    }
+
+    /** Plays [r] for [item] without a dua page (used by autoplay; the page attaches to it when shown). */
+    fun play(ctx: Context, item: Prayers.Item, r: Recitations.Rec, source: Int) {
+        val app = ctx.applicationContext
+        val mp = newPlayer(app, item.id, item.title, r.reciter, r.name)
+        mp.setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
+        mp.setOnPreparedListener {
+            if (it !== player) return@setOnPreparedListener
+            prepared = true
+            val introSkip = ((r.sync.firstOrNull()?.start ?: 0.0) - 0.4).coerceAtLeast(0.0)
+            it.seekTo((introSkip * 1000).toInt().coerceIn(0, it.duration.coerceAtLeast(0)))
+            it.start()
+            update(app); changed()
+        }
+        mp.setOnCompletionListener { if (it === player) completed(app) }
+        mp.setOnErrorListener { failed, _, _ ->
+            if (failed === player) {
+                if (source + 1 < r.urls.size) play(app, item, r, source + 1)
+                else { release(app); changed() }
+            }
+            true
+        }
+        update(app); changed()
+        runCatching { mp.setDataSource(r.urls[source]); mp.prepareAsync() }.onFailure {
+            if (source + 1 < r.urls.size) play(app, item, r, source + 1) else { release(app); changed() }
+        }
+    }
+
     /** A new player for [id]; any other recitation stops first. */
     fun newPlayer(ctx: Context, id: String, title: String, reciter: String?, reciterName: String): MediaPlayer {
         release(ctx)
@@ -67,7 +123,7 @@ class DuaAudioService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_TOGGLE -> DuaAudio.toggle(this)
-            ACTION_STOP -> { DuaAudio.release(this); stopSelf(); return START_NOT_STICKY }
+            ACTION_STOP -> { DuaAudio.release(this); DuaAudio.onChange?.invoke(); stopSelf(); return START_NOT_STICKY }
         }
         if (DuaAudio.player == null) { stopSelf(); return START_NOT_STICKY }
         val n = notification()

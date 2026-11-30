@@ -25,25 +25,46 @@ FPS = T / float(open(EM + '.dur').read())
 item = next(x for x in json.load(open(PRAYERS, encoding='utf-8')) if x['id'] == PID)
 ph = [(i, toks(l['t'])) for i, l in enumerate(item['lines']) if not l.get('h') and not l.get('n')]
 ph = [(i, t) for i, t in ph if t]
-seq, spans = [STAR], []
-for i, t in ph:
-    a = len(seq); seq += t; spans.append((i, a, len(seq))); seq.append(STAR)
-# Very long recordings: pool frames (average probability) so the alignment table stays within limits.
 import math
-K = max(1, math.ceil(T * (2 * len(seq) + 1) / 0.8e9))
-emk = em
-if K > 1:
-    n = (T // K) * K
-    emk = torch.logsumexp(em[:n].reshape(-1, K, em.shape[1]), 1) - math.log(K)
-ema = torch.cat([emk, torch.full((emk.shape[0], 1), STARC)], 1)
-ali, sc = F.forced_align(ema.unsqueeze(0), torch.tensor([seq], dtype=torch.int32), blank=0)
-ts = F.merge_tokens(ali[0], sc[0].exp())
-for t in ts: t.start *= K; t.end *= K
-out = []
-for (i, a, b) in spans:
-    starts = [t.start for t in ts[a:b]]
-    s, e = ts[a].start, ts[b - 1].end
-    out.append({'i': i, 's': round(s / FPS, 2), 'e': round(e / FPS, 2)})
+STARCOL = None
+def run(phs, t0, t1):
+    """Align the phrases phs=[(line, tokens)] on frames t0..t1 (star before/between/after); returns [(line, s, e)] in frames."""
+    seq, spans = [STAR], []
+    for i, t in phs:
+        a = len(seq); seq += t; spans.append((i, a, len(seq))); seq.append(STAR)
+    seg = em[t0:t1]
+    K = max(1, math.ceil(seg.shape[0] * len(seq) / 0.6e9))
+    if K > 1:
+        n = (seg.shape[0] // K) * K
+        seg = torch.logsumexp(seg[:n].reshape(-1, K, seg.shape[1]), 1) - math.log(K)
+    ema = torch.cat([seg, torch.full((seg.shape[0], 1), STARC)], 1)
+    ali, sc = F.forced_align(ema.unsqueeze(0), torch.tensor([seq], dtype=torch.int32), blank=0)
+    ts = F.merge_tokens(ali[0], sc[0].exp())
+    return [(i, t0 + ts[a].start * K, t0 + ts[b - 1].end * K) for (i, a, b) in spans]
+
+tot = sum(len(t) for _, t in ph)
+res = []
+if T * (tot + len(ph)) <= 0.6e9 * 3 and not __import__("os").environ.get("CHUNK"):
+    res = run(ph, 0, T)
+else:
+    # Very long recording: align the text in consecutive chunks, each in its own stretch of audio.
+    rate = T / tot; pos = 0; t = 0
+    while pos < len(ph):
+        grp, n = [], 0
+        while pos + len(grp) < len(ph) and (n < 2500 or not grp):
+            grp.append(ph[pos + len(grp)]); n += len(grp[-1][1])
+        last = pos + len(grp) >= len(ph)
+        t1 = T if last else min(T, t + int(n * rate * 1.35) + int(40 * FPS) + (int(120 * FPS) if pos == 0 else 0))
+        try:
+            r = run(grp, t, t1)
+        except RuntimeError as ex:  # the audio ends before the text does: keep what was aligned so far
+            print('  audio ended at phrase', pos, 'of', len(ph), '-', str(ex)[:60], flush=True); break
+        keep = len(r) if last else max(1, int(len(r) * 0.55))  # the tail of a window is the least reliable: redo it in the next one
+        kept_tok = sum(len(x[1]) for x in grp[:keep]); new_t = int(r[keep - 1][2])
+        if not last and kept_tok > 300: rate = 0.5 * rate + 0.5 * (new_t - t) / kept_tok  # follow the reciter's own pace
+        res += r[:keep]; t = new_t; pos += keep
+        print('  chunk to phrase', pos, '/', len(ph), 't=%ds' % (t / FPS), flush=True)
+out = [{'i': i, 's': round(s / FPS, 2), 'e': round(e / FPS, 2)} for (i, s, e) in res]
 
 # ---- tighten over-long phrases ----
 # A phrase whose letters got spread over an introduction or added speech (e.g. "اللهم صل على محمد"

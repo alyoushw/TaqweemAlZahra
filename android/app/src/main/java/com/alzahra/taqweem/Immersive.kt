@@ -20,6 +20,7 @@ object Immersive {
     @Suppress("DEPRECATION")
     fun apply(window: Window) {
         window.peekDecorView() ?: return
+        TvFocus.attach(window)
         val keepNav = sp(window).getBoolean("show_nav", false)
         if (Build.VERSION.SDK_INT >= 28) {
             window.attributes = window.attributes.apply {

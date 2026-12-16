@@ -110,6 +110,7 @@ th.ev{min-width:430px}
 .red{color:$cRed}.grn{color:$cGreen}.pink{color:$cPink}.blue{color:$cBlue}
 .tale{background:$cTale !important;min-width:60px}
 .ck{color:$cText}.cr{color:$cRed}.cb{color:$cBlue}.cg{color:$cGreen}
+.tv td{box-shadow:inset 0 4px 0 #FFC94D,inset 0 -4px 0 #FFC94D !important}.tv td:first-child{box-shadow:inset 0 4px 0 #FFC94D,inset 0 -4px 0 #FFC94D,inset -4px 0 0 #FFC94D !important}.tv td:last-child{box-shadow:inset 0 4px 0 #FFC94D,inset 0 -4px 0 #FFC94D,inset 4px 0 0 #FFC94D !important}
 .note td{background:#D84315 !important;color:#fff;font-size:13px;height:auto;padding:8px;white-space:normal;text-align:right}
 </style></head><body>
 <table dir="rtl"><thead><tr>$head</tr></thead><tbody>$rows
@@ -117,6 +118,19 @@ th.ev{min-width:430px}
 <script>
 function todayY(){var e=document.querySelector('tr.today');return e?Math.max(0,e.getBoundingClientRect().top+window.scrollY-120):0;}
 function goToday(){window.scrollTo(document.documentElement.scrollWidth,todayY());}
+var tvRow=-1;
+function rowsTv(){return Array.prototype.slice.call(document.querySelectorAll('tbody tr[id^=r]'));}
+function tvSet(i){var rs=rowsTv();if(!rs.length)return;i=Math.max(0,Math.min(rs.length-1,i));if(tvRow>=0&&rs[tvRow])rs[tvRow].classList.remove('tv');tvRow=i;rs[i].classList.add('tv');
+ var r=rs[i].getBoundingClientRect();if(r.top<90||r.bottom>innerHeight-24)window.scrollTo(window.scrollX,window.scrollY+r.top-innerHeight*0.4);}
+function tvStart(){var rs=rowsTv();var t=document.querySelector('tr.today');tvSet(tvRow>=0?tvRow:(t?rs.indexOf(t):0));}
+function tvClear(){var rs=rowsTv();if(tvRow>=0&&rs[tvRow])rs[tvRow].classList.remove('tv');}
+window.addEventListener('keydown',function(e){
+ var tv=false;try{tv=Z.tv();}catch(x){} if(!tv)return; var k=e.keyCode,n=rowsTv().length;
+ if(k==40){e.preventDefault();if(tvRow>=n-1)Z.leave(1);else tvSet(tvRow+1);}
+ else if(k==38){e.preventDefault();if(tvRow<=0)Z.leave(0);else tvSet(tvRow-1);}
+ else if(k==37||k==39){e.preventDefault();window.scrollBy(k==37?-260:260,0);}
+ else if(k==13||k==23){e.preventDefault();if(tvRow>=0)Z.day(tvRow);}
+},true);
 function flashToday(){var e=document.querySelector('tr.today');if(!e)return;e.classList.remove('flash');void e.offsetWidth;e.classList.add('flash');}
 </script>
 </body></html>"""
@@ -144,6 +158,15 @@ function flashToday(){var e=document.querySelector('tr.today');if(!e)return;e.cl
     }
 
     class Bridge(private val activity: Activity, private val month: Int) {
+        var view: WebView? = null
+        @JavascriptInterface fun tv() = TvFocus.isTv(activity)
+        /** The remote's arrow went past the first/last row: hand the cursor to the neighbouring control. */
+        @JavascriptInterface fun leave(down: Int) {
+            activity.runOnUiThread {
+                val v = view ?: return@runOnUiThread
+                v.focusSearch(if (down == 1) android.view.View.FOCUS_DOWN else android.view.View.FOCUS_UP)?.requestFocus()
+            }
+        }
         @JavascriptInterface
         fun day(i: Int) {
             activity.runOnUiThread {
@@ -162,7 +185,12 @@ function flashToday(){var e=document.querySelector('tr.today');if(!e)return;e.cl
         settings.loadWithOverviewMode = false
         setBackgroundColor(Themes.current(activity).pageBg)
         isHorizontalScrollBarEnabled = false
-        addJavascriptInterface(Bridge(activity, month), "Z")
+        val bridge = Bridge(activity, month).also { it.view = this }
+        addJavascriptInterface(bridge, "Z")
+        if (TvFocus.isTv(activity)) {
+            isFocusable = true
+            setOnFocusChangeListener { v, has -> (v as WebView).evaluateJavascript(if (has) "tvStart()" else "tvClear()", null) }
+        }
         var base = 0f
         webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView, url: String?) {

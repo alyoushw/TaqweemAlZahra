@@ -158,6 +158,8 @@ class ReaderActivity : Activity() {
         setContentView(root)
         Immersive.apply(window)
         load()
+        // On a TV start with the cursor on the play button, so OK starts the recitation.
+        if (TvFocus.isTv(this)) web.postDelayed({ playBtn?.let { it.isFocusable = true; it.requestFocus() } }, 400)
         if (intent.getStringExtra(EXTRA_RECITER) != null && player == null) web.postDelayed({ startPlayback() }, 400)
     }
 
@@ -371,6 +373,39 @@ class ReaderActivity : Activity() {
                 if (p.isPlaying) tick.postDelayed(this, 100)
             }
         })
+    }
+
+    /** Seek the recitation by [ms] (remote: ±10 s). */
+    private fun seekBy(ms: Int) {
+        val p = player ?: return
+        if (!prepared) return
+        p.seekTo((p.currentPosition + ms).coerceIn(0, p.duration))
+    }
+
+    /**
+     * Remote control: media keys always work; with the text in focus the arrows scroll it, OK plays/pauses
+     * and ◀ ▶ jump 10 s. Past the end of the text the arrow moves down to the player buttons.
+     */
+    override fun dispatchKeyEvent(e: android.view.KeyEvent): Boolean {
+        if (e.action == android.view.KeyEvent.ACTION_DOWN) {
+            when (e.keyCode) {
+                android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, android.view.KeyEvent.KEYCODE_MEDIA_PLAY, android.view.KeyEvent.KEYCODE_MEDIA_PAUSE -> { if (rec != null) togglePlay(); return true }
+                android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { seekBy(10_000); return true }
+                android.view.KeyEvent.KEYCODE_MEDIA_REWIND -> { seekBy(-10_000); return true }
+                android.view.KeyEvent.KEYCODE_MEDIA_NEXT -> { DuaAudio.skipFrom(this, item.id, rec?.reciter, 1); return true }
+                android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { DuaAudio.skipFrom(this, item.id, rec?.reciter, -1); return true }
+            }
+            if (TvFocus.isTv(this) && (currentFocus == null || currentFocus === web)) {
+                when (e.keyCode) {
+                    android.view.KeyEvent.KEYCODE_DPAD_LEFT -> { seekBy(-10_000); return true }
+                    android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> { seekBy(10_000); return true }
+                    android.view.KeyEvent.KEYCODE_DPAD_CENTER, android.view.KeyEvent.KEYCODE_ENTER -> { if (rec != null) togglePlay(); return true }
+                    android.view.KeyEvent.KEYCODE_DPAD_DOWN -> if (web.canScrollVertically(1)) { web.scrollBy(0, (web.height * 0.35).toInt()); return true }
+                    android.view.KeyEvent.KEYCODE_DPAD_UP -> if (web.canScrollVertically(-1)) { web.scrollBy(0, -(web.height * 0.35).toInt()); return true }
+                }
+            }
+        }
+        return super.dispatchKeyEvent(e)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

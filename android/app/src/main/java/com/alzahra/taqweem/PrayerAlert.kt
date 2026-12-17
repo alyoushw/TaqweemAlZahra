@@ -47,7 +47,8 @@ object PrayerAlert {
     fun minutesLabel(m: Int) = "${CalendarData.ar(m)} ${if (m in 3..10) "دقائق" else "دقيقة"}"
 
     private fun sp(ctx: Context) = ctx.getSharedPreferences("zahra_prefs", Context.MODE_PRIVATE)
-    fun fullScreenOn(ctx: Context) = sp(ctx).getBoolean("adhan_fullscreen", false)
+    /** On a TV the big page is on from the start (nobody looks at a notification shade on a TV). */
+    fun fullScreenOn(ctx: Context) = sp(ctx).getBoolean("adhan_fullscreen", TvFocus.isTv(ctx))
     fun setFullScreen(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean("adhan_fullscreen", on).apply()
 
     /** Android 14+ lets the user withhold full-screen alerts; true when we are allowed to show them. */
@@ -60,6 +61,8 @@ object PrayerAlert {
     fun openOverlaySettings(activity: Activity) {
         runCatching {
             activity.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:${activity.packageName}")))
+        }.onFailure {
+            android.widget.Toast.makeText(activity, "افتح من إعدادات التلفاز: التطبيقات ← تقويم الزهراء ← الظهور فوق التطبيقات الأخرى", android.widget.Toast.LENGTH_LONG).show()
         }
     }
 
@@ -321,9 +324,10 @@ class AdhanActivity : Activity() {
         val buttons = if (land) LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; layoutDirection = View.LAYOUT_DIRECTION_RTL } else col
         fun btnLp(first: Boolean) = if (land) LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { if (first) marginEnd = ui.dp(10) }
             else ui.match(0, 0, 0, if (first) 10 else 0)
-        buttons.addView(big(if (snoozed) "✓ سأصلي الآن" else "⏹ إيقاف الأذان", ui.theme.accent, Color.parseColor("#2A1A00")) {
+        val stopBtn = big(if (snoozed) "✓ سأصلي الآن" else "⏹ إيقاف الأذان", ui.theme.accent, Color.parseColor("#2A1A00")) {
             AdhanService.stop(this); PrayerAlert.clear(this); finish()
-        }, btnLp(true))
+        }
+        buttons.addView(stopBtn, btnLp(true))
         buttons.addView(big("⏰ تأجيل ١٠ دقائق", Color.parseColor("#33FFFFFF"), Color.WHITE) {
             AdhanService.stop(this); PrayerAlert.clear(this); PrayerAlert.scheduleSnooze(this, p, time, delay)
             android.widget.Toast.makeText(this, "سيتم تذكيرك بعد ١٠ دقائق", android.widget.Toast.LENGTH_SHORT).show()
@@ -335,5 +339,7 @@ class AdhanActivity : Activity() {
         setContentView(scroll)
         Immersive.padBottom(col)
         Immersive.apply(window)
+        // TV: the cursor starts on «إيقاف» so one press of OK silences it; ▶/◀ reach «تأجيل».
+        if (TvFocus.isTv(this)) stopBtn.post { stopBtn.isFocusable = true; stopBtn.requestFocus() }
     }
 }

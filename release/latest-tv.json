@@ -1,6 +1,6 @@
 {
-  "versionCode": 44,
-  "versionName": "3.15.0",
+  "versionCode": 45,
+  "versionName": "3.15.1",
   "apkUrl": "https://github.com/alyoushw/TaqweemAlZahra/raw/claude/zahra-calendar-errors-91f4b1/release/taqweem-alzahra-tv.apk",
-  "notes": "نسخة Android TV: التنقل بالريموت في كل التطبيق مع إطار أصفر يوضح مكان المؤشر."
+  "notes": "أذان الصلاة على التلفاز: شاشة كاملة فوق الواجهة بزرّي «إيقاف» و«تأجيل ١٠ دقائق» تُفعَّل تلقائياً، والمؤشر يبدأ على «إيقاف» فيكفي زر OK."
 }

@@ -155,6 +155,12 @@ object Dialogs {
         fsCard.addView(fsStatus)
         paintStatus()
         col.addView(fsCard)
+        if (TvFocus.isTv(activity)) {
+            val tvCard = ui.card(Colors.SOFT, ui.theme.accent)
+            tvCard.addView(ui.toggle("📺 الأذان أثناء سكون التلفاز", Prefs.tvAdhanAsleep(activity)) { on -> Prefs.setTvAdhanAsleep(activity, on) })
+            tvCard.addView(ui.text("مفعّل: يرنّ الأذان حتى لو الشاشة مطفأة أو التلفاز في وضع السكون (إن كان جهازك يوقظ التطبيق). متوقف: لا يرنّ إلا والشاشة شغّالة. الشاشة المؤقتة لا تمنع الأذان في الحالتين.", 12.5f, Colors.MUTED))
+            col.addView(tvCard)
+        }
         col.addView(ui.primaryButton("🔔 تجربة أذان الصلاة الآن") {
             Notifier.showPrayer(activity, Prayer.DHUHR, today?.times?.dhuhr ?: "")
         })

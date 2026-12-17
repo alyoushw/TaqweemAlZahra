@@ -1,6 +1,6 @@
 {
-  "versionCode": 46,
-  "versionName": "3.15.2",
+  "versionCode": 47,
+  "versionName": "3.15.3",
   "apkUrl": "https://github.com/alyoushw/TaqweemAlZahra/raw/claude/zahra-calendar-errors-91f4b1/release/taqweem-alzahra-tv.apk",
-  "notes": "التلاوة على التلفاز: مؤشر أصفر على عبارات الدعاء بالأسهم، وOK ينقل التلاوة للعبارة المختارة، وزر القائمة (Menu) يفتح اختيار القارئ، وزر الرجوع ينقلك للمشغّل."
+  "notes": "خيار «الأذان أثناء سكون التلفاز» في إعدادات الإشعارات (تشغيل/إيقاف)."
 }

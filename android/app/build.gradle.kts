@@ -19,8 +19,8 @@ android {
         applicationId = "com.alzahra.taqweem"
         minSdk = 26
         targetSdk = 35
-        versionCode = 46
-        versionName = "3.15.2"
+        versionCode = 47
+        versionName = "3.15.3"
     }
 
     signingConfigs {

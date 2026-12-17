@@ -25,6 +25,10 @@ object Prefs {
     fun prayerOn(ctx: Context, p: Prayer) = sp(ctx).getBoolean("notify_${p.key}", p in DEFAULT_ON)
     fun setPrayerOn(ctx: Context, p: Prayer, on: Boolean) = sp(ctx).edit().putBoolean("notify_${p.key}", on).apply()
 
+    /** TV only: ring the adhan even while the TV is asleep (screen off / standby). On by default. */
+    fun tvAdhanAsleep(ctx: Context) = sp(ctx).getBoolean("tv_adhan_asleep", true)
+    fun setTvAdhanAsleep(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean("tv_adhan_asleep", on).apply()
+
     const val OCC_SAME = "same"
     const val OCC_BEFORE = "before"
     const val OCC_OFF = "off"
@@ -75,6 +79,9 @@ object Notifier {
         )
 
     fun showPrayer(ctx: Context, p: Prayer, time: String) {
+        // TV with «الأذان أثناء سكون التلفاز» turned off: stay silent while the screen is off.
+        if (TvFocus.isTv(ctx) && !Prefs.tvAdhanAsleep(ctx) &&
+            !(ctx.getSystemService(android.os.PowerManager::class.java)?.isInteractive ?: true)) return
         ensureChannels(ctx)
         val title = if (p == Prayer.IMSAK) "حان وقت الإمساك" else "حان الآن موعد ${p.label}"
         // Fajr, dhuhr and maghrib play the chosen adhan voice in full.

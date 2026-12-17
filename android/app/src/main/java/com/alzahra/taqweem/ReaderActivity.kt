@@ -148,11 +148,23 @@ class ReaderActivity : Activity() {
             @android.webkit.JavascriptInterface fun seek(line: Int) { runOnUiThread { seekToLine(line) } }
         }, "Z")
         root.addView(web, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        if (TvFocus.isTv(this)) {
+            // Remote: the text is one stop of its own; ▲▼ walk the phrases, OK jumps the recitation to the chosen one.
+            web.id = View.generateViewId()
+            web.isFocusable = true
+            web.isFocusableInTouchMode = false
+            web.setOnFocusChangeListener { _, has -> web.evaluateJavascript(if (has) "tvStart()" else "tvClear()", null) }
+            aaView.nextFocusDownId = web.id; backView.nextFocusDownId = web.id
+        }
         recs = Recitations.forPrayer(this, item.id)
         if (recs.isNotEmpty()) {
             val playingHere = if (DuaAudio.prayerId == item.id) DuaAudio.reciter else null
             rec = recs.firstOrNull { it.reciter == (playingHere ?: intent.getStringExtra(EXTRA_RECITER)) } ?: Recitations.preferred(this, item.id)
-            root.addView(playerBar().also { Immersive.padBottom(it) })
+            root.addView(playerBar().also { bar ->
+                Immersive.padBottom(bar)
+                // Remote: ▲ from the top row of the player goes up into the text.
+                if (TvFocus.isTv(this)) ((bar as ViewGroup).getChildAt(0) as ViewGroup).let { r -> for (i in 0 until r.childCount) r.getChildAt(i).nextFocusUpId = web.id }
+            })
         }
         if (recs.isEmpty()) Immersive.padBottom(root)
         setContentView(root)
@@ -395,13 +407,25 @@ class ReaderActivity : Activity() {
                 android.view.KeyEvent.KEYCODE_MEDIA_NEXT -> { DuaAudio.skipFrom(this, item.id, rec?.reciter, 1); return true }
                 android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { DuaAudio.skipFrom(this, item.id, rec?.reciter, -1); return true }
             }
-            if (TvFocus.isTv(this) && (currentFocus == null || currentFocus === web)) {
-                when (e.keyCode) {
-                    android.view.KeyEvent.KEYCODE_DPAD_LEFT -> { seekBy(-10_000); return true }
-                    android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> { seekBy(10_000); return true }
-                    android.view.KeyEvent.KEYCODE_DPAD_CENTER, android.view.KeyEvent.KEYCODE_ENTER -> { if (rec != null) togglePlay(); return true }
-                    android.view.KeyEvent.KEYCODE_DPAD_DOWN -> if (web.canScrollVertically(1)) { web.scrollBy(0, (web.height * 0.35).toInt()); return true }
-                    android.view.KeyEvent.KEYCODE_DPAD_UP -> if (web.canScrollVertically(-1)) { web.scrollBy(0, -(web.height * 0.35).toInt()); return true }
+            if (TvFocus.isTv(this)) {
+                if (e.keyCode == android.view.KeyEvent.KEYCODE_MENU) { if (recs.isNotEmpty()) chooseReciter(); return true }
+                if (currentFocus == null || currentFocus === web) {
+                    when (e.keyCode) {
+                        android.view.KeyEvent.KEYCODE_DPAD_LEFT -> { seekBy(-10_000); return true }
+                        android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> { seekBy(10_000); return true }
+                        android.view.KeyEvent.KEYCODE_DPAD_UP, android.view.KeyEvent.KEYCODE_DPAD_DOWN,
+                        android.view.KeyEvent.KEYCODE_DPAD_CENTER, android.view.KeyEvent.KEYCODE_ENTER -> {
+                            if (currentFocus == null) web.requestFocus()
+                            val code = if (e.keyCode == android.view.KeyEvent.KEYCODE_DPAD_UP) 38 else if (e.keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN) 40 else 13
+                            web.evaluateJavascript("tvKey($code)") { r ->
+                                if (r != null && r.contains("leave")) {
+                                    if (code == 40) (playBtn ?: backView).requestFocus() else aaView.requestFocus()
+                                }
+                            }
+                            return true
+                        }
+                        android.view.KeyEvent.KEYCODE_BACK -> if (playBtn != null) { playBtn?.requestFocus(); return true }
+                    }
                 }
             }
         }
@@ -521,12 +545,22 @@ h3{font-size:calc(var(--sz)*.8);color:var(--mu);text-align:center;margin:1.4em 0
 .sep{text-align:center;color:var(--mu);margin:.4em 0 1.2em;font-size:calc(var(--sz)*.7)}
 .ph{border-radius:6px;transition:background .25s}
 .ph.cur{background:var(--hl);box-shadow:0 0 0 3px var(--hl)}
+.ph.tv{outline:4px solid #FFC94D;outline-offset:2px;border-radius:8px}
 .src{font-size:13px;color:var(--mu);text-align:center;margin-top:2.4em;opacity:.8}
 </style></head><body style="padding-bottom:${if (recs.isNotEmpty()) 150 else 90}px">${paragraphs()}<div class='src'>${esc(item.source)}</div>
 <script>var curEl=null,follow=true,lastTouch=0;
 window.addEventListener('touchstart',function(){lastTouch=Date.now();},{passive:true});
 function hl(i){var e=document.getElementById('l'+i);if(e===curEl)return;if(curEl)curEl.classList.remove('cur');curEl=e;if(!e)return;e.classList.add('cur');
  if(Date.now()-lastTouch>4000){var r=e.getBoundingClientRect();if(r.top<90||r.bottom>window.innerHeight-60){window.scrollTo({top:window.scrollY+r.top-window.innerHeight*0.33,behavior:'smooth'});}}}
+var tvEl=null,tvCur=-1,phs=null;
+function tvList(){if(!phs)phs=[].slice.call(document.querySelectorAll('.ph'));}
+function tvSet(i){tvList();if(i<0||i>=phs.length)return false;if(tvEl)tvEl.classList.remove('tv');tvEl=phs[i];tvCur=i;tvEl.classList.add('tv');tvEl.scrollIntoView({block:'center',behavior:'smooth'});lastTouch=Date.now();return true;}
+function tvStart(){tvList();var i=curEl?phs.indexOf(curEl):-1;tvSet(i>=0?i:(tvCur>=0?tvCur:0));}
+function tvClear(){if(tvEl){tvEl.classList.remove('tv');tvEl=null;}}
+function tvKey(c){tvList();if(!tvEl)tvStart();
+ if(c==40)return tvSet(tvCur+1)?'ok':'leave';
+ if(c==38)return tvSet(tvCur-1)?'ok':'leave';
+ if(tvEl){Z.seek(parseInt(tvEl.id.slice(1)));}return 'ok';}
 function setStyle(bg,fg,mu,sz,ff){var r=document.documentElement.style;r.setProperty('--bg',bg);r.setProperty('--fg',fg);r.setProperty('--mu',mu);r.setProperty('--sz',sz+'px');r.setProperty('--ff',ff);}</script>
 </body></html>"""
         web.loadDataWithBaseURL("file:///android_asset/", html, "text/html", "utf-8", null)
